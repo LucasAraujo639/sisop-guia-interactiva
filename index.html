@@ -1,0 +1,872 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Memoria Virtual y Paginación en xv6 — Guía Interactiva</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Progress Bar -->
+  <div class="progress-track" aria-hidden="true">
+    <div class="progress-fill" id="progressFill"></div>
+  </div>
+
+  <!-- Top Navigation -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="#inicio" class="brand">
+        <span class="brand-dot teal"></span>
+        <span class="brand-dot coral"></span>
+        <span class="brand-name">xv6 · Memoria Virtual</span>
+      </a>
+      <nav class="nav-links" aria-label="Secciones">
+        <a href="#ilusion" class="nav-link" data-section="ilusion">1. La Ilusión</a>
+        <a href="#tablas" class="nav-link" data-section="tablas">2. Tablas 3 Niveles</a>
+        <a href="#tlb" class="nav-link" data-section="tlb">3. La TLB</a>
+        <a href="#kernel" class="nav-link" data-section="kernel">4. Mapa del Kernel</a>
+        <a href="#kalloc" class="nav-link" data-section="kalloc">5. kalloc y sbrk</a>
+        <a href="#fat" class="nav-link" data-section="fat">6. Tabla FAT</a>
+        <a href="#scheduler" class="nav-link" data-section="scheduler">7. Scheduler</a>
+        <a href="#quiz" class="nav-link" data-section="quiz">8. Repaso</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <!-- HERO -->
+    <section id="inicio" class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow">Sistemas Operativos · Guía Visual Interactiva</div>
+          <h1>Cómo funciona la <span class="accent-teal">paginación</span> y la <span class="accent-coral">memoria virtual</span> en xv6</h1>
+          <p class="hero-lead">
+            Cada programa cree tener toda la memoria para sí mismo, ordenada y privada.
+            Detrás de escena, el sistema operativo y el hardware hacen malabares para que esa ilusión funcione.
+            <strong>Tocá, probá y rompé los simuladores</strong> para entender qué pasa por detrás sin perderte en detalles complejos.
+          </p>
+          <div class="hero-actions">
+            <a href="#ilusion" class="btn btn-primary">Empezar el recorrido ↓</a>
+            <a href="#tablas" class="btn btn-ghost">Ir al traductor de direcciones</a>
+          </div>
+        </div>
+        <div class="hero-card">
+          <div class="pillar-title">Las 3 metas de la memoria virtual</div>
+          <div class="pillar-list">
+            <div class="pillar-item">
+              <div class="pillar-icon teal-bg">✨</div>
+              <div>
+                <strong>Transparencia</strong>
+                <p>El programa no sabe que comparte RAM ni dónde están sus datos realmente.</p>
+              </div>
+            </div>
+            <div class="pillar-item">
+              <div class="pillar-icon coral-bg">🛡️</div>
+              <div>
+                <strong>Protección</strong>
+                <p>Ningún proceso puede leer o pisar la memoria de otro proceso ni del Kernel.</p>
+              </div>
+            </div>
+            <div class="pillar-item">
+              <div class="pillar-icon indigo-bg">⚡</div>
+              <div>
+                <strong>Eficiencia</strong>
+                <p>Traducir direcciones debe ser rapidísimo y no desperdiciar espacio en tablas.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 1: THE ILLUSION & MOSAIC -->
+    <section id="ilusion" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="step-badge">01 · El concepto central</span>
+          <h2>La gran ilusión: memoria lineal vs. el mosaico físico</h2>
+          <p class="section-intro">
+            Con <strong>paginación</strong>, la memoria se corta en bloques de tamaño fijo de <strong>4 KB</strong>:
+            en el mundo virtual se llaman <strong>páginas</strong>, y en la RAM real se llaman <strong>frames</strong> (marcos).
+            Un proceso ve su memoria prolija y contigua, pero en la RAM física sus piezas están desparramadas como un <em>mosaico</em>.
+          </p>
+        </div>
+
+        <div class="interactive-card">
+          <div class="card-toolbar">
+            <div class="toolbar-group">
+              <span class="toolbar-label">Proceso activo en CPU:</span>
+              <div class="segmented" role="tablist">
+                <button class="seg-btn active" id="btnProcA" data-proc="A">Proceso A (Shell)</button>
+                <button class="seg-btn" id="btnProcB" data-proc="B">Proceso B (Editor)</button>
+              </div>
+            </div>
+            <div class="toolbar-group">
+              <button class="btn btn-sm btn-outline" id="btnShuffleRam">🔀 Mezclar RAM física</button>
+              <button class="btn btn-sm btn-danger-outline" id="btnTryIllegal">⚠️ Intentar leer memoria ajena</button>
+            </div>
+          </div>
+
+          <div class="mosaic-stage">
+            <!-- Virtual Space -->
+            <div class="mem-column">
+              <div class="col-header">
+                <h3 id="virtTitle">Espacio Virtual · Proceso A</h3>
+                <span class="col-sub">Lo que el programa "cree" ver</span>
+              </div>
+              <div class="mem-stack" id="virtStack"></div>
+            </div>
+
+            <!-- SVG Connector -->
+            <div class="connector-box">
+              <div class="mmu-pill" id="mmuBadge">
+                <span class="mmu-label">MMU + Tabla de Páginas</span>
+                <span class="mmu-sub" id="mmuStatus">Hacé clic en cualquier página</span>
+              </div>
+              <svg id="mosaicSvg" class="connector-svg" preserveAspectRatio="none"></svg>
+            </div>
+
+            <!-- Physical RAM -->
+            <div class="mem-column">
+              <div class="col-header">
+                <h3>Memoria Física (RAM)</h3>
+                <span class="col-sub">Cómo están guardados los frames de verdad</span>
+              </div>
+              <div class="ram-grid" id="physGrid"></div>
+            </div>
+          </div>
+
+          <div class="callout-bar" id="mosaicFeedback">
+            💡 <strong>Probá esto:</strong> Hacé clic en una página virtual (izquierda) para ver en qué frame físico vive. Después apretá <em>"Mezclar RAM física"</em>: la RAM se desordena, pero el proceso sigue viendo exactamente lo mismo.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: 3-LEVEL PAGE TABLE IN XV6 -->
+    <section id="tablas" class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <span class="step-badge">02 · Cómo traduce xv6 (RISC-V)</span>
+          <h2>El mapa del tesoro en 3 niveles</h2>
+          <p class="section-intro">
+            ¿Por qué no usar una sola tabla gigante? Porque ocuparía demasiada memoria para guardar entradas vacías.
+            En <strong>xv6 (RISC-V 64-bit)</strong>, el hardware usa un árbol de <strong>3 niveles</strong> (L2 → L1 → L0)
+            apuntado por el registro <code>satp</code>. Cada dirección virtual se parte en 3 índices de tabla + el <strong>Offset</strong>
+            (el desplazamiento exacto dentro de la página de 4 KB, que <em>nunca cambia</em>).
+          </p>
+        </div>
+
+        <div class="interactive-card">
+          <div class="card-toolbar wrap">
+            <div class="toolbar-group">
+              <span class="toolbar-label">Escenarios rápidos:</span>
+              <button class="chip active" data-preset="code">📖 Leer Código (OK)</button>
+              <button class="chip" data-preset="heap">✏️ Escribir Heap (OK)</button>
+              <button class="chip" data-preset="readonly">🚫 Escribir en Código (Error)</button>
+              <button class="chip" data-preset="unmapped">💥 Página sin mapear (Page Fault)</button>
+            </div>
+            <div class="toolbar-group">
+              <button class="btn btn-sm btn-primary" id="btnRunWalk">▶ Traducir paso a paso</button>
+              <button class="btn btn-sm btn-outline" id="btnStepWalk">Siguiente paso →</button>
+            </div>
+          </div>
+
+          <!-- Address Breakdown Bar -->
+          <div class="addr-bar-wrap">
+            <div class="addr-title-row">
+              <div class="addr-title">
+                Dirección Virtual: <code class="hex-pill" id="vaHexDisplay">0x0000000080</code>
+                <span class="muted">(en xv6 RISC-V: 9 + 9 + 9 + 12 = 39 bits · en x86 32-bit es igual en 2 niveles: 10 + 10 + 12)</span>
+              </div>
+            </div>
+
+            <!-- Interactive Bit Slicer -->
+            <div class="bit-slicer" id="bitSlicer">
+              <div class="bit-group bg-ext" title="En RISC-V 64-bit, los 25 bits superiores no se usan para traducir">
+                <div class="bit-group-head">
+                  <span>EXT</span>
+                  <span class="bit-count">25 bits (ign.)</span>
+                </div>
+                <div class="bit-ext-body">000…000</div>
+              </div>
+              <div class="bit-group bg-l2" id="bitGroupL2">
+                <div class="bit-group-head">
+                  <span>L2 (9 bits)</span>
+                  <span class="bit-dec" id="decL2">= 0</span>
+                </div>
+                <div class="bits-row" id="bitsL2"></div>
+              </div>
+              <div class="bit-group bg-l1" id="bitGroupL1">
+                <div class="bit-group-head">
+                  <span>L1 (9 bits)</span>
+                  <span class="bit-dec" id="decL1">= 0</span>
+                </div>
+                <div class="bits-row" id="bitsL1"></div>
+              </div>
+              <div class="bit-group bg-l0" id="bitGroupL0">
+                <div class="bit-group-head">
+                  <span>L0 (9 bits)</span>
+                  <span class="bit-dec" id="decL0">= 0</span>
+                </div>
+                <div class="bits-row" id="bitsL0"></div>
+              </div>
+              <div class="bit-group bg-off" id="bitGroupOff">
+                <div class="bit-group-head">
+                  <span>Offset (12 bits)</span>
+                  <span class="bit-dec" id="decOff">= 128</span>
+                </div>
+                <div class="bits-row" id="bitsOff"></div>
+              </div>
+            </div>
+            <div class="bit-hint">👆 Hacé clic en cualquier bit (<code>0</code> / <code>1</code>) o cambiá los selectores de abajo para ver cómo se corta la dirección en tiempo real.</div>
+
+            <div class="addr-parts">
+              <div class="addr-part part-l2" id="partL2">
+                <span class="part-tag">Índice L2 (9 bits)</span>
+                <div class="part-control">
+                  <select id="selL2" aria-label="Índice L2">
+                    <option value="0">0</option>
+                    <option value="1">1</option>
+                    <option value="2">2</option>
+                  </select>
+                </div>
+              </div>
+              <div class="addr-part part-l1" id="partL1">
+                <span class="part-tag">Índice L1 (9 bits)</span>
+                <div class="part-control">
+                  <select id="selL1" aria-label="Índice L1">
+                    <option value="0">0</option>
+                    <option value="1">1</option>
+                    <option value="2">2</option>
+                  </select>
+                </div>
+              </div>
+              <div class="addr-part part-l0" id="partL0">
+                <span class="part-tag">Índice L0 (9 bits)</span>
+                <div class="part-control">
+                  <select id="selL0" aria-label="Índice L0">
+                    <option value="0">0 (Código)</option>
+                    <option value="1">1 (Heap)</option>
+                    <option value="2">2 (Vacía)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="addr-part part-off" id="partOff">
+                <span class="part-tag">Offset (12 bits · 0–4095)</span>
+                <div class="part-control">
+                  <select id="inpOffset" aria-label="Offset">
+                    <option value="0">+0 (Inicio de página)</option>
+                    <option value="64">+64</option>
+                    <option value="128" selected>+128</option>
+                    <option value="256">+256</option>
+                    <option value="512">+512</option>
+                  </select>
+                </div>
+              </div>
+              <div class="addr-part part-op">
+                <span class="part-tag">Operación de CPU</span>
+                <div class="part-control">
+                  <select id="selOp" aria-label="Tipo de operación">
+                    <option value="R">Leer (R)</option>
+                    <option value="W">Escribir (W)</option>
+                    <option value="X">Ejecutar (X)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+            <div class="write-input-row" id="writeInputRow" style="display:none;">
+              <label for="inpWriteVal">Dato a escribir en RAM:</label>
+              <input type="text" id="inpWriteVal" value="999" maxlength="24" placeholder="Ej: 2026 o Hola" />
+            </div>
+          </div>
+
+          <!-- 3-Level Visual Pipeline -->
+          <div class="walk-pipeline">
+            <div class="walk-node satp-node" id="nodeSatp">
+              <div class="node-badge">Registro Hardware</div>
+              <div class="node-title">satp</div>
+              <div class="node-body">Apunta a la tabla raíz (L2) del proceso actual</div>
+            </div>
+
+            <div class="walk-arrow" id="arr1">→</div>
+
+            <div class="walk-node table-node" id="nodeL2">
+              <div class="node-badge">Nivel 2 · 512 entradas</div>
+              <div class="node-title">Tabla L2</div>
+              <div class="mini-table" id="miniL2"></div>
+            </div>
+
+            <div class="walk-arrow" id="arr2">→</div>
+
+            <div class="walk-node table-node" id="nodeL1">
+              <div class="node-badge">Nivel 1 · 512 entradas</div>
+              <div class="node-title">Tabla L1</div>
+              <div class="mini-table" id="miniL1"></div>
+            </div>
+
+            <div class="walk-arrow" id="arr3">→</div>
+
+            <div class="walk-node table-node" id="nodeL0">
+              <div class="node-badge">Nivel 0 · 512 entradas</div>
+              <div class="node-title">Tabla L0 (PTE)</div>
+              <div class="mini-table" id="miniL0"></div>
+            </div>
+
+            <div class="walk-arrow" id="arr4">→</div>
+
+            <div class="walk-node phys-result-node" id="nodePhys">
+              <div class="node-badge">Dirección Física</div>
+              <div class="node-title" id="physResultTitle">Esperando...</div>
+              <div class="phys-formula" id="physFormula">
+                <span class="pill-frame">Frame ?</span> + <span class="pill-off">Offset ?</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Simulated Physical RAM Access Panel -->
+          <div class="ram-access-panel" id="ramAccessPanel">
+            <div class="ram-access-head">
+              <div>
+                <span class="node-badge">Paso final · Acceso real a la RAM física</span>
+                <h4 id="ramFrameTitle">Frame físico en espera de traducción</h4>
+              </div>
+              <div class="cpu-result-pill" id="cpuResultPill">CPU: esperando traducción...</div>
+            </div>
+            <div class="ram-slots-grid" id="ramSlotsGrid"></div>
+          </div>
+
+          <!-- Interactive Flags Explainer -->
+          <div class="flags-bar">
+            <span class="flags-label">Permisos de la PTE destino (hacé clic para experimentar):</span>
+            <div class="flag-toggles" id="flagToggles">
+              <button class="flag-btn on" data-flag="V" title="Valid: indica si la página existe en memoria física">V · Valid</button>
+              <button class="flag-btn on" data-flag="R" title="Readable: permite leer">R · Read</button>
+              <button class="flag-btn" data-flag="W" title="Writable: permite escribir">W · Write</button>
+              <button class="flag-btn on" data-flag="X" title="Executable: permite ejecutar instrucciones">X · Exec</button>
+              <button class="flag-btn on" data-flag="U" title="User: accesible desde modo usuario">U · User</button>
+            </div>
+          </div>
+
+          <div class="callout-bar" id="walkLog">
+            🧭 Hacé clic en <strong>"Traducir paso a paso"</strong> para ver cómo la MMU (y la función <code>walk()</code> de xv6) recorre las 3 tablas hasta encontrar el frame físico.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 3: TLB & CONTEXT SWITCH -->
+    <section id="tlb" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="step-badge">03 · Velocidad y consistencia</span>
+          <h2>La TLB: el atajo ultrarrápido de la MMU</h2>
+          <p class="section-intro">
+            Recorrer 3 niveles de tablas en RAM por cada instrucción sería lentísimo (¡4 accesos a RAM por cada dato!).
+            Por eso la MMU tiene una pequeña memoria caché llamada <strong>TLB</strong> (<em>Translation Lookaside Buffer</em>)
+            que guarda las traducciones recientes. Pero cuidado: al cambiar de proceso (<em>Context Switch</em>), hay que limpiarla
+            (<strong>TLB Flush</strong>) para que el nuevo proceso no use atajos del anterior.
+          </p>
+        </div>
+
+        <div class="interactive-card">
+          <div class="card-toolbar wrap">
+            <div class="toolbar-group">
+              <span class="toolbar-label">Pedir una página virtual:</span>
+              <button class="btn btn-sm btn-outline tlb-req" data-page="0">Acceder Pág. 0</button>
+              <button class="btn btn-sm btn-outline tlb-req" data-page="1">Acceder Pág. 1</button>
+              <button class="btn btn-sm btn-outline tlb-req" data-page="2">Acceder Pág. 2</button>
+              <button class="btn btn-sm btn-outline tlb-req" data-page="3">Acceder Pág. 3</button>
+            </div>
+            <div class="toolbar-group">
+              <button class="btn btn-sm btn-coral" id="btnContextSwitch">🔄 Context Switch (Cambiar Proceso)</button>
+            </div>
+          </div>
+
+          <div class="tlb-layout">
+            <div class="tlb-panel">
+              <div class="panel-head">
+                <h4>⚡ Caché TLB <span class="badge-small" id="tlbProcBadge">Proceso A</span></h4>
+                <span class="muted">Capacidad: 3 entradas</span>
+              </div>
+              <div class="tlb-slots" id="tlbSlots"></div>
+              <div class="tlb-stats">
+                <div class="stat-box hit">
+                  <span class="stat-num" id="statHits">0</span>
+                  <span class="stat-lbl">TLB Hits (1 paso)</span>
+                </div>
+                <div class="stat-box miss">
+                  <span class="stat-num" id="statMisses">0</span>
+                  <span class="stat-lbl">TLB Misses (4 pasos)</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="tlb-flow-panel">
+              <div class="panel-head">
+                <h4>¿Qué pasó en este acceso?</h4>
+              </div>
+              <div class="flow-steps" id="tlbFlow">
+                <div class="flow-step" id="flowCheck">
+                  <span class="flow-icon">1</span>
+                  <div>
+                    <strong>Consultar la TLB</strong>
+                    <p>¿Ya conocemos a qué Frame apunta esta página?</p>
+                  </div>
+                </div>
+                <div class="flow-step" id="flowWalk">
+                  <span class="flow-icon">2</span>
+                  <div>
+                    <strong>Caminata por las 3 tablas (solo si hubo Miss)</strong>
+                    <p>Ir a la RAM 3 veces (L2 → L1 → L0) y guardar el resultado en la TLB.</p>
+                  </div>
+                </div>
+                <div class="flow-step" id="flowRam">
+                  <span class="flow-icon">3</span>
+                  <div>
+                    <strong>Acceder al dato en RAM física</strong>
+                    <p>Usar el Frame + Offset para leer/escribir el dato final.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="callout-bar" id="tlbFeedback">
+            ⚡ <strong>Probá esto:</strong> Tocá <em>"Acceder Pág. 0"</em> dos veces seguidas. La primera vez es <strong>Miss</strong> (lento); la segunda es <strong>Hit</strong> (instantáneo). Después probá hacer un <strong>Context Switch</strong> para ver el <em>TLB Flush</em>.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 4: KERNEL ADDRESS SPACE IN XV6 -->
+    <section id="kernel" class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <span class="step-badge">04 · El mundo del Kernel en xv6</span>
+          <h2>Mapeo Directo, Trampolín y Guard Pages</h2>
+          <p class="section-intro">
+            El kernel de xv6 también corre con paginación activada, pero usa un truco muy práctico:
+            el <strong>Mapeo Directo</strong> (la dirección virtual es <em>idéntica</em> a la física, por ejemplo <code>KERNBASE = 0x80000000</code>).
+            Sin embargo, hay <strong>dos excepciones brillantes</strong> en la parte superior del mapa: la <em>página Trampolín</em> y las <em>Guard Pages</em>.
+          </p>
+        </div>
+
+        <div class="interactive-card">
+          <div class="card-toolbar">
+            <span class="toolbar-label">Hacé clic en cualquier bloque del mapa del Kernel para inspeccionarlo:</span>
+            <button class="btn btn-sm btn-danger-outline" id="btnOverflow">💥 Simular Stack Overflow en Kstack</button>
+          </div>
+
+          <div class="kernel-stage">
+            <div class="kmap-col">
+              <div class="col-header">
+                <h3>Espacio Virtual del Kernel</h3>
+                <span class="col-sub">De 0 hasta MAXVA</span>
+              </div>
+              <div class="kmap-list" id="kmapVirt">
+                <button class="kblock k-tramp" data-kregion="trampoline">
+                  <span class="kblock-name">Trampoline</span>
+                  <span class="kblock-perm">R-X · Excepción</span>
+                </button>
+                <button class="kblock k-guard" data-kregion="guard" id="kGuardBlock">
+                  <span class="kblock-name">Guard Page</span>
+                  <span class="kblock-perm">--- (Sin mapear)</span>
+                </button>
+                <button class="kblock k-stack" data-kregion="kstack" id="kStackBlock">
+                  <span class="kblock-name">Kstack (Pila del Kernel)</span>
+                  <span class="kblock-perm">RW- · Excepción</span>
+                </button>
+                <button class="kblock k-free" data-kregion="freemem">
+                  <span class="kblock-name">Free Memory (para kalloc)</span>
+                  <span class="kblock-perm">RW- · Mapeo directo</span>
+                </button>
+                <button class="kblock k-data" data-kregion="kdata">
+                  <span class="kblock-name">Kernel Data</span>
+                  <span class="kblock-perm">RW- · Mapeo directo</span>
+                </button>
+                <button class="kblock k-text" data-kregion="ktext">
+                  <span class="kblock-name">Kernel Text (KERNBASE)</span>
+                  <span class="kblock-perm">R-X · Mapeo directo</span>
+                </button>
+                <button class="kblock k-io" data-kregion="io">
+                  <span class="kblock-name">Dispositivos (UART, VIRTIO, PLIC)</span>
+                  <span class="kblock-perm">RW- · Mapeo directo</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="kmap-detail" id="kmapDetail">
+              <div class="detail-badge" id="kDetailBadge">Mapeo Directo</div>
+              <h3 id="kDetailTitle">Elegí una región para ver cómo se mapea</h3>
+              <p id="kDetailDesc">
+                En xv6, casi toda la RAM y los dispositivos tienen la misma dirección virtual que física.
+                Eso hace que cuando <code>fork()</code> pide una página física nueva, el kernel pueda escribir en ella directamente sin tener que hacer cuentas raras.
+              </p>
+              <div class="detail-mapping" id="kDetailMapping">
+                <div class="map-box">
+                  <span class="map-lbl">Dirección Virtual</span>
+                  <code id="kVirtAddr">0x80000000</code>
+                </div>
+                <div class="map-arrow" id="kMapArrow">═══▶</div>
+                <div class="map-box">
+                  <span class="map-lbl">Dirección Física</span>
+                  <code id="kPhysAddr">0x80000000</code>
+                </div>
+              </div>
+              <div class="detail-why" id="kDetailWhy">
+                <strong>¿Por qué está diseñado así?</strong> Simplicidad: el kernel conoce la dirección física exacta de cada estructura con solo mirar su puntero.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 5: KALLOC, KFREE & SBRK -->
+    <section id="kalloc" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="step-badge">05 · Memoria en acción</span>
+          <h2>Cómo consigue y recicla páginas xv6: <code>kalloc</code> y <code>sbrk</code></h2>
+          <p class="section-intro">
+            ¿De dónde saca xv6 un frame físico cuando tu programa pide más memoria (con <code>malloc</code> → <code>sbrk</code>)?
+            De <strong><code>kmem.freelist</code></strong>: una pila de páginas físicas libres. El truco genial de xv6 es que
+            guarda el puntero al siguiente bloque libre (<code>struct run *next</code>) <strong>adentro de la propia página vacía</strong>,
+            ¡sin gastar ni un byte extra!
+          </p>
+        </div>
+
+        <div class="interactive-card">
+          <div class="card-toolbar wrap">
+            <div class="toolbar-group">
+              <button class="btn btn-sm btn-primary" id="btnSbrkGrow">+ Pedir 4 KB (sbrk → kalloc)</button>
+              <button class="btn btn-sm btn-outline" id="btnSbrkShrink">− Liberar 4 KB (kfree)</button>
+              <button class="btn btn-sm btn-ghost" id="btnKallocReset">↺ Reiniciar</button>
+            </div>
+            <div class="toolbar-group">
+              <span class="pill-counter" id="freeCountBadge">Frames libres: 5</span>
+            </div>
+          </div>
+
+          <div class="kalloc-stage">
+            <!-- Virtual Heap -->
+            <div class="kalloc-col">
+              <div class="col-header">
+                <h4>Heap Virtual del Proceso</h4>
+                <span class="col-sub">Crece de abajo hacia arriba (<code>p→brk</code>)</span>
+              </div>
+              <div class="heap-box" id="heapBox"></div>
+            </div>
+
+            <!-- Action Log / Bridge -->
+            <div class="kalloc-bridge">
+              <div class="bridge-card">
+                <div class="bridge-title">Pasos del Kernel</div>
+                <ol class="bridge-steps" id="kallocSteps">
+                  <li>Apretá <strong>"+ Pedir 4 KB"</strong> para ver cómo colaboran <code>sbrk</code>, <code>kalloc</code> y <code>walk</code>.</li>
+                </ol>
+              </div>
+            </div>
+
+            <!-- Physical Freelist -->
+            <div class="kalloc-col">
+              <div class="col-header">
+                <h4>Pila <code>kmem.freelist</code> (RAM)</h4>
+                <span class="col-sub">Cada página libre apunta a la siguiente</span>
+              </div>
+              <div class="freelist-box" id="freelistBox"></div>
+            </div>
+          </div>
+
+          <div class="callout-bar" id="kallocFeedback">
+            🧩 <strong>Fijate en el orden:</strong> <code>kmem.freelist</code> funciona como una <strong>pila (LIFO)</strong>. El último frame que liberás con <code>kfree()</code> es el primero que te vuelve a dar <code>kalloc()</code>. Al proceso no le importa qué número de frame físico recibió: solo ve su Heap crecer ordenado.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 6: FAT (FILE ALLOCATION TABLE) -->
+    <section id="fat" class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <span class="step-badge">06 · Sistemas de Archivos · FAT</span>
+          <h2>Tabla de Asignación de Archivos (FAT)</h2>
+          <p class="section-intro">
+            Al igual que la paginación divide la RAM en páginas, un sistema de archivos <strong>FAT</strong> (usado en pendrives USB, tarjetas SD y MS-DOS) divide el disco en bloques llamados <strong>clusters</strong>.
+            En lugar de inodos, usa una gran tabla (la <strong>FAT</strong>) con una entrada por cada cluster del disco:
+            cada archivo es simplemente una <strong>lista enlazada</strong> que empieza en el <em>Directorio Raíz</em> y salta de entrada en entrada hasta llegar a <code>EOF</code> (fin de archivo).
+          </p>
+        </div>
+
+        <!-- Volume Layout Strip -->
+        <div class="fat-volume-strip" aria-label="Estructura de un volumen FAT">
+          <div class="vol-part vol-boot">
+            <strong>Boot Sector</strong>
+            <span>Datos del volumen</span>
+          </div>
+          <div class="vol-part vol-fat">
+            <strong>Tabla FAT</strong>
+            <span>Lista enlazada de clusters</span>
+          </div>
+          <div class="vol-part vol-dir">
+            <strong>Directorio Raíz</strong>
+            <span>Nombre → 1er cluster</span>
+          </div>
+          <div class="vol-part vol-data">
+            <strong>Área de Datos</strong>
+            <span>Clusters con archivos</span>
+          </div>
+        </div>
+
+        <div class="interactive-card">
+          <div class="card-toolbar wrap">
+            <div class="toolbar-group">
+              <button class="btn btn-sm btn-primary" id="btnFatTrace">▶ Seguir cadena paso a paso</button>
+              <button class="btn btn-sm btn-outline" id="btnFatCreate">+ Crear archivo (3 clusters)</button>
+              <button class="btn btn-sm btn-coral" id="btnFatDefrag">✨ Desfragmentar disco</button>
+              <button class="btn btn-sm btn-ghost" id="btnFatReset">↺ Reiniciar</button>
+            </div>
+            <div class="toolbar-group">
+              <span class="pill-counter" id="fatFreeBadge">Clusters libres (0): 3</span>
+            </div>
+          </div>
+
+          <!-- Chain visualizer -->
+          <div class="fat-chain-bar" id="fatChainBar">
+            <span class="muted">Elegí un archivo del Directorio Raíz para ver su cadena en la FAT.</span>
+          </div>
+
+          <div class="fat-stage">
+            <!-- Root Directory -->
+            <div class="fat-col">
+              <div class="col-header">
+                <h4>1. Directorio Raíz</h4>
+                <span class="col-sub">Solo guarda el primer cluster</span>
+              </div>
+              <div class="fat-dir-list" id="fatDirList"></div>
+              <div class="fat-legend">
+                <div><code>0</code> = Cluster libre</div>
+                <div><code>n</code> = Siguiente cluster</div>
+                <div><code>EOF</code> = Fin de archivo</div>
+              </div>
+            </div>
+
+            <!-- FAT Table -->
+            <div class="fat-col">
+              <div class="col-header">
+                <h4>2. Tabla FAT (<code>FAT[0..11]</code>)</h4>
+                <span class="col-sub">1 entrada por cada cluster del disco</span>
+              </div>
+              <div class="fat-table-list" id="fatTableList"></div>
+            </div>
+
+            <!-- Disk Clusters -->
+            <div class="fat-col">
+              <div class="col-header">
+                <h4>3. Área de Datos (Disco)</h4>
+                <span class="col-sub">Cómo están guardados los bloques</span>
+              </div>
+              <div class="fat-disk-grid" id="fatDiskGrid"></div>
+            </div>
+          </div>
+
+          <div class="callout-bar" id="fatFeedback">
+            💾 <strong>Probá esto:</strong> Hacé clic en <code>FOTO.JPG</code> y apretá <strong>"Seguir cadena paso a paso"</strong> para ver cómo FAT salta de cluster en cluster (<code>2 → 5 → 8 → EOF</code>). Después probá borrar un archivo, crear uno nuevo y apretar <strong>"Desfragmentar disco"</strong>.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 7: CPU SCHEDULER -->
+    <section id="scheduler" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="step-badge">07 · Planificación de CPU</span>
+          <h2>El Scheduler: ¿a quién le toca usar la CPU?</h2>
+          <p class="section-intro">
+            En una computadora hay decenas de procesos listos al mismo tiempo, pero pocos núcleos de CPU.
+            El <strong>Scheduler</strong> (planificador) decide qué proceso corre ahora, cuánto tiempo se queda (<em>time slice</em>) y cuándo interrumpirlo (<em>preemption</em>).
+            Explorá las 3 grandes ideas de planificación: <strong>políticas clásicas</strong>, <strong>MLFQ</strong> y el <strong>CFS de Linux</strong> (más cómo cambia de proceso <strong>xv6</strong>).
+          </p>
+        </div>
+
+        <div class="interactive-card">
+          <!-- Scheduler Sub-Tabs -->
+          <div class="sched-tabs" role="tablist">
+            <button class="sched-tab active" data-sched-tab="classic">1. Políticas Clásicas (FIFO · SJF · STCF · RR)</button>
+            <button class="sched-tab" data-sched-tab="mlfq">2. MLFQ (Colas y Priority Boost)</button>
+            <button class="sched-tab" data-sched-tab="cfs">3. CFS de Linux (vruntime) y Context Switch</button>
+          </div>
+
+          <!-- TAB 1: CLASSIC POLICIES -->
+          <div class="sched-pane active" id="paneClassic">
+            <div class="card-toolbar wrap">
+              <div class="toolbar-group">
+                <span class="toolbar-label">Política:</span>
+                <button class="chip active" data-policy="FIFO">FIFO</button>
+                <button class="chip" data-policy="SJF">SJF</button>
+                <button class="chip" data-policy="STCF">STCF</button>
+                <button class="chip" data-policy="RR">Round Robin (xv6)</button>
+              </div>
+              <div class="toolbar-group">
+                <span class="toolbar-label">Llegada de B y C:</span>
+                <div class="segmented">
+                  <button class="seg-btn active" id="btnArrSame">Todos en t=0</button>
+                  <button class="seg-btn" id="btnArrLate">B y C en t=10</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="sched-workload-bar">
+              <div class="wl-pill wl-a"><strong>Proceso A</strong> · Largo (60 ms) · llega t=0</div>
+              <div class="wl-pill wl-b"><strong>Proceso B</strong> · Corto (10 ms) · llega <span id="lblArrB">t=0</span></div>
+              <div class="wl-pill wl-c"><strong>Proceso C</strong> · Corto (10 ms) · llega <span id="lblArrC">t=0</span></div>
+              <div class="rr-quantum-wrap" id="rrQuantumWrap" style="display:none;">
+                <label for="rrQuantum">Time Slice:</label>
+                <select id="rrQuantum">
+                  <option value="5">5 ms</option>
+                  <option value="10" selected>10 ms</option>
+                  <option value="20">20 ms</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Gantt Timeline -->
+            <div class="gantt-wrap">
+              <div class="gantt-bar" id="ganttBar"></div>
+              <div class="gantt-axis">
+                <span>0 ms</span>
+                <span>20 ms</span>
+                <span>40 ms</span>
+                <span>60 ms</span>
+                <span>80 ms</span>
+              </div>
+            </div>
+
+            <!-- Metrics -->
+            <div class="sched-metrics">
+              <div class="metric-card">
+                <span class="metric-label">Turnaround promedio <span class="muted">(tiempo hasta terminar)</span></span>
+                <strong class="metric-val" id="metricTurnaround">—</strong>
+              </div>
+              <div class="metric-card">
+                <span class="metric-label">Response Time promedio <span class="muted">(tiempo hasta 1ª respuesta)</span></span>
+                <strong class="metric-val" id="metricResponse">—</strong>
+              </div>
+              <div class="metric-card">
+                <span class="metric-label">Tipo de política</span>
+                <strong class="metric-val small" id="metricType">—</strong>
+              </div>
+            </div>
+
+            <div class="callout-bar" id="classicFeedback"></div>
+          </div>
+
+          <!-- TAB 2: MLFQ -->
+          <div class="sched-pane" id="paneMlfq">
+            <div class="card-toolbar wrap">
+              <div class="toolbar-group">
+                <button class="btn btn-sm btn-primary" id="btnMlfqTick">▶ Avanzar 1 turno de CPU</button>
+                <button class="btn btn-sm btn-outline" id="btnMlfqAddIO">⌨️ Llega tarea interactiva (corta)</button>
+                <button class="btn btn-sm btn-coral" id="btnMlfqBoost">🚀 Priority Boost (Regla 5)</button>
+                <button class="btn btn-sm btn-ghost" id="btnMlfqReset">↺ Reiniciar</button>
+              </div>
+              <div class="toolbar-group">
+                <span class="pill-counter" id="mlfqTickBadge">Turno: 0</span>
+              </div>
+            </div>
+
+            <div class="mlfq-queues" id="mlfqQueues"></div>
+
+            <div class="callout-bar" id="mlfqFeedback">
+              🧠 <strong>Idea de MLFQ:</strong> El SO no sabe de antemano si un proceso es corto o largo. Todos arrancan arriba (<code>Q2 Alta</code>). Si gastan todo su turno sin frenar, bajan de cola. Si son cortos/interactivos, terminan rápido arriba. El <strong>Priority Boost</strong> sube a todos cada cierto tiempo para evitar <em>Starvation</em>.
+            </div>
+          </div>
+
+          <!-- TAB 3: CFS & XV6 CONTEXT SWITCH -->
+          <div class="sched-pane" id="paneCfs">
+            <div class="card-toolbar wrap">
+              <div class="toolbar-group">
+                <button class="btn btn-sm btn-primary" id="btnCfsTick">▶ Ejecutar 1 turno</button>
+                <button class="btn btn-sm btn-outline" id="btnCfsRun10">▶▶ Simular 10 turnos</button>
+                <button class="btn btn-sm btn-ghost" id="btnCfsReset">↺ Reiniciar</button>
+              </div>
+              <div class="toolbar-group">
+                <span class="toolbar-label">Regla CFS: siempre corre el de menor <code>vruntime</code></span>
+              </div>
+            </div>
+
+            <div class="cfs-list" id="cfsList"></div>
+            <div class="callout-bar" id="cfsFeedback">
+              ⚖️ <strong>El truco del reloj virtual:</strong> Un proceso con mayor prioridad (<code>nice</code> más bajo) tiene un <strong>reloj más lento</strong>: su <code>vruntime</code> crece despacito, así que el CFS lo vuelve a elegir más seguido y termina recibiendo más % de CPU.
+            </div>
+
+            <!-- xv6 2-step Context Switch Mini Strip -->
+            <div class="ctx-box">
+              <div class="ctx-head">
+                <div>
+                  <span class="node-badge">Bonus · Cómo cambia de proceso xv6</span>
+                  <h4>Un Context Switch en xv6 son en realidad 2 saltos (<code>swtch</code>)</h4>
+                </div>
+                <button class="btn btn-sm btn-outline" id="btnCtxStep">Siguiente paso →</button>
+              </div>
+              <div class="ctx-pipeline" id="ctxPipeline">
+                <div class="ctx-node active" data-ctx="0">
+                  <strong>1. Proceso A (User)</strong>
+                  <span>Timer/syscall → Trampoline guarda registros en <code>trapframe</code></span>
+                </div>
+                <div class="ctx-arrow">→</div>
+                <div class="ctx-node" data-ctx="1">
+                  <strong>2. swtch #1 → Scheduler</strong>
+                  <span>Guarda estado kernel de A y salta al hilo <code>scheduler</code> de la CPU</span>
+                </div>
+                <div class="ctx-arrow">→</div>
+                <div class="ctx-node" data-ctx="2">
+                  <strong>3. swtch #2 → Proceso B</strong>
+                  <span>El scheduler elige un proceso <code>RUNNABLE</code> (B) y salta a su kstack</span>
+                </div>
+                <div class="ctx-arrow">→</div>
+                <div class="ctx-node" data-ctx="3">
+                  <strong>4. Proceso B (User)</strong>
+                  <span>Restaura <code>satp</code> y <code>trapframe</code> de B y vuelve a User Space</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 8: MINI QUIZ -->
+    <section id="quiz" class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <span class="step-badge">08 · Comprobá tu intuición</span>
+          <h2>Repaso rápido (6 preguntas conceptuales)</h2>
+          <p class="section-intro">
+            Sin fórmulas ni cuentas raras: si podés responder estas 6 preguntas, ya dominás los conceptos clave de Paginación, FAT y Scheduler.
+          </p>
+        </div>
+
+        <div class="quiz-grid" id="quizGrid"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>Guía Interactiva de Paginación y Memoria Virtual en xv6</strong>
+        <p class="muted">Basada en las clases de Sistemas Operativos (Memoria I y Memoria II).</p>
+      </div>
+      <a href="#inicio" class="btn btn-sm btn-ghost">Volver arriba ↑</a>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
