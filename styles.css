@@ -1398,6 +1398,7 @@ code {
 }
 
 .k-tramp { background: #ede9fe; border-color: #c4b5fd; }
+.k-trapframe { background: #fce7f3; border-color: #f9a8d4; }
 .k-guard { background: #fef2f2; border-color: #fecaca; border-style: dashed; }
 .k-stack { background: #fff7ed; border-color: #fed7aa; }
 .k-free { background: #ecfdf5; border-color: #a7f3d0; }

@@ -456,45 +456,66 @@
         </div>
 
         <div class="interactive-card">
-          <div class="card-toolbar">
-            <span class="toolbar-label">Hacé clic en cualquier bloque del mapa del Kernel para inspeccionarlo:</span>
+          <div class="card-toolbar wrap">
+            <div class="toolbar-group">
+              <span class="toolbar-label">Ver mapa virtual de:</span>
+              <div class="segmented" role="tablist">
+                <button class="seg-btn active" id="btnMapKernel">Kernel (xv6)</button>
+                <button class="seg-btn" id="btnMapUser">Un Proceso (User)</button>
+              </div>
+            </div>
             <button class="btn btn-sm btn-danger-outline" id="btnOverflow">💥 Simular Stack Overflow en Kstack</button>
           </div>
 
           <div class="kernel-stage">
             <div class="kmap-col">
               <div class="col-header">
-                <h3>Espacio Virtual del Kernel</h3>
-                <span class="col-sub">De 0 hasta MAXVA</span>
+                <h3 id="kmapColTitle">Espacio Virtual del Kernel</h3>
+                <span class="col-sub" id="kmapColSub">De 0 hasta MAXVA</span>
               </div>
               <div class="kmap-list" id="kmapVirt">
-                <button class="kblock k-tramp" data-kregion="trampoline">
+                <!-- Kernel blocks -->
+                <button class="kblock k-tramp" data-kregion="trampoline" data-map="both">
                   <span class="kblock-name">Trampoline</span>
-                  <span class="kblock-perm">R-X · Excepción</span>
+                  <span class="kblock-perm">R-X · Compartido en MAXVA</span>
                 </button>
-                <button class="kblock k-guard" data-kregion="guard" id="kGuardBlock">
-                  <span class="kblock-name">Guard Page</span>
-                  <span class="kblock-perm">--- (Sin mapear)</span>
+                <button class="kblock k-trapframe" data-kregion="trapframe" data-map="user" style="display:none;">
+                  <span class="kblock-name">Trapframe</span>
+                  <span class="kblock-perm">Solo Kernel · Foto de registros</span>
                 </button>
-                <button class="kblock k-stack" data-kregion="kstack" id="kStackBlock">
+                <button class="kblock k-stack" data-kregion="kstack" data-map="kernel" id="kStackBlock">
                   <span class="kblock-name">Kstack (Pila del Kernel)</span>
-                  <span class="kblock-perm">RW- · Excepción</span>
+                  <span class="kblock-perm">RW- · 1 por proceso</span>
                 </button>
-                <button class="kblock k-free" data-kregion="freemem">
-                  <span class="kblock-name">Free Memory (para kalloc)</span>
+                <button class="kblock k-guard" data-kregion="guard" data-map="kernel" id="kGuardBlock">
+                  <span class="kblock-name">Guard Page</span>
+                  <span class="kblock-perm">--- (Sin mapear · debajo del Kstack)</span>
+                </button>
+                <button class="kblock k-free" data-kregion="freemem" data-map="kernel">
+                  <span class="kblock-name">RAM Física (Free mem + Trapframes)</span>
                   <span class="kblock-perm">RW- · Mapeo directo</span>
                 </button>
-                <button class="kblock k-data" data-kregion="kdata">
+                <button class="kblock k-data" data-kregion="kdata" data-map="kernel">
                   <span class="kblock-name">Kernel Data</span>
                   <span class="kblock-perm">RW- · Mapeo directo</span>
                 </button>
-                <button class="kblock k-text" data-kregion="ktext">
+                <button class="kblock k-text" data-kregion="ktext" data-map="kernel">
                   <span class="kblock-name">Kernel Text (KERNBASE)</span>
                   <span class="kblock-perm">R-X · Mapeo directo</span>
                 </button>
-                <button class="kblock k-io" data-kregion="io">
-                  <span class="kblock-name">Dispositivos (UART, VIRTIO, PLIC)</span>
-                  <span class="kblock-perm">RW- · Mapeo directo</span>
+
+                <!-- User-only blocks -->
+                <button class="kblock k-free" data-kregion="uheap" data-map="user" style="display:none;">
+                  <span class="kblock-name">Heap (crece hacia arriba)</span>
+                  <span class="kblock-perm">RW- · malloc / sbrk</span>
+                </button>
+                <button class="kblock k-stack" data-kregion="ustack" data-map="user" style="display:none;">
+                  <span class="kblock-name">User Stack (Pila de usuario)</span>
+                  <span class="kblock-perm">RW- · Variables locales</span>
+                </button>
+                <button class="kblock k-text" data-kregion="utext" data-map="user" style="display:none;">
+                  <span class="kblock-name">User Text &amp; Data (desde 0x0)</span>
+                  <span class="kblock-perm">R-X / RW- · Código del programa</span>
                 </button>
               </div>
             </div>

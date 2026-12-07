@@ -877,17 +877,33 @@ function initKernelMap() {
   const btnOverflow = document.getElementById('btnOverflow');
   const guardBlock = document.getElementById('kGuardBlock');
   const stackBlock = document.getElementById('kStackBlock');
+  const btnMapKernel = document.getElementById('btnMapKernel');
+  const btnMapUser = document.getElementById('btnMapUser');
+  const kmapColTitle = document.getElementById('kmapColTitle');
+  const kmapColSub = document.getElementById('kmapColSub');
+
+  let currentMapMode = 'kernel';
 
   const regions = {
     trampoline: {
-      badge: 'Excepción al Mapeo Directo',
+      badge: 'Excepción · Compartida en ambos mapas',
       badgeCls: 'exception',
       title: 'Página Trampolín (Trampoline)',
-      desc: 'Contiene el código en ensamblador que se ejecuta al entrar o salir del kernel (syscalls e interrupciones). Está mapeada en la misma dirección virtual altísima (MAXVA) tanto en la tabla del usuario como en la del kernel.',
+      desc: 'Contiene el código assembler que ejecuta la transición entre modo usuario y modo kernel. Es la <strong>única página del kernel</strong> que está mapeada exactamente en la misma dirección virtual (<code>MAXVA</code>) tanto en el mapa del proceso como en el del kernel.',
       virt: 'MAXVA - 4KB (cima)',
       phys: 'Dentro de Kernel Text',
       arrow: '⤴ (No directo)',
-      why: '<strong>¿Por qué?</strong> Cuando xv6 cambia el registro <code>satp</code> para pasar de usuario a kernel, la CPU sigue ejecutando la siguiente instrucción sin "caerse al vacío" porque el Trampolín está en el mismo lugar en ambos mapas.',
+      why: '<strong>¿Por qué?</strong> Cuando xv6 cambia el registro <code>satp</code> para cambiar de tabla de páginas, la CPU puede seguir ejecutando la siguiente instrucción sin "caerse al vacío".',
+    },
+    trapframe: {
+      badge: 'Mapa del Proceso (1 por proceso)',
+      badgeCls: 'exception',
+      title: 'Trapframe (Foto de los registros)',
+      desc: 'Vive justo debajo del Trampoline en el <strong>mapa de cada proceso</strong> (con permisos solo para el kernel). Allí el Trampoline guarda todos los registros de usuario antes de pasar al kernel y los restaura al volver.',
+      virt: 'Debajo de Trampoline (en User)',
+      phys: 'Frame en RAM (p→trapframe)',
+      arrow: '⤵ (Mapeado por proceso)',
+      why: '<strong>¿Por qué no aparece fijo en el mapa del Kernel?</strong> Porque hay <em>un Trapframe por cada proceso</em>. Desde el kernel, xv6 accede al <code>p→trapframe</code> de cada proceso directamente a través del <strong>mapeo directo de la RAM</strong>.',
     },
     guard: {
       badge: 'Trampa de Seguridad',
@@ -897,33 +913,33 @@ function initKernelMap() {
       virt: 'Debajo de cada Kstack',
       phys: '∅ Ninguna (V = 0)',
       arrow: '✕ (Bloqueado)',
-      why: '<strong>¿Por qué?</strong> Las pilas crecen hacia abajo. Si una función del kernel se desborda (Stack Overflow), pisa la Guard Page y dispara un fallo inmediato en lugar de corromper silenciosamente la memoria de otro proceso.',
+      why: '<strong>¿Por qué?</strong> Las pilas crecen hacia abajo. Si una función del kernel se desborda (Stack Overflow), pisa la Guard Page y dispara un fallo inmediato en lugar de corromper otra memoria.',
     },
     kstack: {
       badge: 'Excepción al Mapeo Directo',
       badgeCls: 'exception',
       title: 'Kstack (Pila del Kernel por proceso)',
-      desc: 'Cada proceso tiene su propia pila privada para cuando está ejecutando código del kernel. Se mapea en direcciones virtuales altas para poder intercalar Guard Pages debajo.',
+      desc: 'Cada proceso tiene su propia pila privada para cuando ejecuta código dentro del kernel. Se mapea en direcciones virtuales altas para poder dejar una Guard Page sin mapear justo debajo.',
       virt: 'Zona alta (arriba de PHYSTOP)',
       phys: 'Un frame cualquiera de RAM',
       arrow: '⤵ (No directo)',
-      why: '<strong>¿Por qué?</strong> Al mapearla en la zona alta, xv6 puede rodear cada pila con una Guard Page sin desperdiciar RAM física real (la Guard Page no ocupa ningún frame).',
+      why: '<strong>¿Por qué?</strong> Al mapearla en la zona alta, xv6 rodea cada pila con una Guard Page sin desperdiciar RAM física real.',
     },
     freemem: {
       badge: 'Mapeo Directo (VA == PA)',
       badgeCls: '',
-      title: 'Free Memory (Memoria disponible para kalloc)',
-      desc: 'Es todo el bloque de RAM física libre entre el fin del kernel y <code>PHYSTOP (0x88000000)</code>. De aquí salen las páginas que entrega <code>kalloc()</code> a los procesos y tablas.',
+      title: 'RAM Física (Free Memory + páginas de procesos)',
+      desc: 'Todo el bloque de RAM física entre el fin del kernel y <code>PHYSTOP (0x88000000)</code>. De aquí salen las páginas que entrega <code>kalloc()</code>: páginas de usuario, tablas de páginas y los <code>p→trapframe</code> de cada proceso.',
       virt: 'Fin del Kernel – 0x88000000',
       phys: 'Fin del Kernel – 0x88000000',
       arrow: '═══▶ (Directo)',
-      why: '<strong>¿Por qué?</strong> Cuando <code>fork()</code> pide un frame físico con <code>kalloc()</code>, puede usar esa dirección directamente como puntero para copiar los datos del padre al hijo.',
+      why: '<strong>¿Por qué?</strong> Gracias al mapeo directo, el kernel puede leer o escribir cualquier página física (como el <code>trapframe</code> o la memoria del hijo en <code>fork()</code>) usando su dirección física directamente como puntero.',
     },
     kdata: {
       badge: 'Mapeo Directo (VA == PA)',
       badgeCls: '',
       title: 'Kernel Data (Variables y estructuras del Kernel)',
-      desc: 'Aquí viven las tablas de procesos, locks, buffers y variables globales de xv6. Tiene permisos de lectura y escritura (<code>RW-</code>), pero NO ejecución.',
+      desc: 'Aquí viven las tablas de procesos (<code>proc[]</code>), locks, buffers y variables globales de xv6. Tiene permisos de lectura y escritura (<code>RW-</code>), pero NO ejecución.',
       virt: 'Justo arriba de Kernel Text',
       phys: 'Idéntica a la virtual',
       arrow: '═══▶ (Directo)',
@@ -939,15 +955,35 @@ function initKernelMap() {
       arrow: '═══▶ (Directo)',
       why: '<strong>¿Por qué solo R-X?</strong> Así ni siquiera un error del propio kernel puede sobrescribir accidentalmente su propio código.',
     },
-    io: {
-      badge: 'Mapeo Directo (VA == PA)',
+    uheap: {
+      badge: 'Mapa del Proceso (User Space)',
       badgeCls: '',
-      title: 'Dispositivos Mapeados en Memoria (MMIO)',
-      desc: 'Direcciones físicas que no son RAM, sino chips de hardware: <code>UART0</code> (consola), <code>VIRTIO</code> (disco) y <code>PLIC</code> (interrupciones).',
-      virt: '0x0C000000 – 0x10002000',
-      phys: '0x0C000000 – 0x10002000',
-      arrow: '═══▶ (Directo)',
-      why: '<strong>¿Por qué?</strong> Para hablar con el disco o la consola, el kernel simplemente lee o escribe en esas direcciones como si fueran variables normales.',
+      title: 'Heap del Proceso (crece hacia arriba)',
+      desc: 'Memoria dinámica pedida en ejecución con <code>malloc()</code> / <code>sbrk()</code>. Crece hacia arriba a medida que el kernel mapea nuevos frames de <code>kalloc()</code>.',
+      virt: 'Arriba del User Stack',
+      phys: 'Frames dispersos en RAM',
+      arrow: '⇢ (Por tabla de páginas)',
+      why: '<strong>En xv6:</strong> A diferencia de Linux donde el stack está arriba del todo, en xv6 el <em>User Stack</em> es fijo debajo del <em>Heap</em>, así el Heap tiene todo el espacio hacia arriba libre hasta el Trapframe.',
+    },
+    ustack: {
+      badge: 'Mapa del Proceso (User Space)',
+      badgeCls: '',
+      title: 'User Stack (Pila de usuario)',
+      desc: 'Guarda las variables locales y llamadas a funciones del programa en modo usuario. Debajo tiene una página de protección (guard page) para detectar desbordamientos.',
+      virt: 'Arriba de Text & Data',
+      phys: 'Frame en RAM física',
+      arrow: '⇢ (Por tabla de páginas)',
+      why: '<strong>Aislamiento:</strong> Es totalmente independiente del <code>Kstack</code> que usa el proceso cuando entra al kernel.',
+    },
+    utext: {
+      badge: 'Mapa del Proceso (User Space)',
+      badgeCls: '',
+      title: 'User Text & Data (desde 0x0)',
+      desc: 'El código compilado del programa y sus variables globales, siempre arrancando en la dirección virtual <code>0x0</code> para cada proceso.',
+      virt: '0x00000000 en adelante',
+      phys: 'Frames en RAM física',
+      arrow: '⇢ (Por tabla de páginas)',
+      why: '<strong>Transparencia:</strong> Todos los procesos creen empezar en <code>0x0</code> gracias a que cada uno tiene su propia tabla de páginas.',
     },
   };
 
@@ -965,11 +1001,35 @@ function initKernelMap() {
     why.innerHTML = r.why;
   }
 
+  function setMapMode(mode) {
+    currentMapMode = mode;
+    btnMapKernel.classList.toggle('active', mode === 'kernel');
+    btnMapUser.classList.toggle('active', mode === 'user');
+    btnOverflow.style.display = mode === 'kernel' ? 'inline-flex' : 'none';
+    kmapColTitle.textContent =
+      mode === 'kernel' ? 'Espacio Virtual del Kernel' : 'Espacio Virtual de un Proceso (User)';
+    kmapColSub.textContent =
+      mode === 'kernel'
+        ? 'Compartido por el Kernel · de 0 hasta MAXVA'
+        : 'Privado de cada proceso · de 0 hasta MAXVA';
+
+    blocks.forEach(b => {
+      const m = b.dataset.map;
+      b.style.display = m === 'both' || m === mode ? 'flex' : 'none';
+    });
+
+    selectRegion(mode === 'kernel' ? 'ktext' : 'trapframe');
+  }
+
   blocks.forEach(b => {
     b.addEventListener('click', () => selectRegion(b.dataset.kregion));
   });
 
+  btnMapKernel.addEventListener('click', () => setMapMode('kernel'));
+  btnMapUser.addEventListener('click', () => setMapMode('user'));
+
   btnOverflow.addEventListener('click', () => {
+    if (currentMapMode !== 'kernel') setMapMode('kernel');
     selectRegion('kstack');
     stackBlock.classList.add('active');
     setTimeout(() => {
@@ -982,7 +1042,7 @@ function initKernelMap() {
     }, 350);
   });
 
-  selectRegion('ktext');
+  setMapMode('kernel');
 }
 
 /* =========================================================
